@@ -260,6 +260,36 @@ class TestCasosReales:
         assert d.estado is Estado.CIERRE and "visita" in t3.respaldo
 
 
+class TestSinRepeticiones:
+    def test_vivienda_o_local_no_se_repite_igual(self) -> None:
+        d = nuevo()
+        t1 = d.procesar("sí")
+        t2 = d.procesar("perdón, qué")
+        assert "casa o para un negocio" in t2.texto and t2.respaldo != t1.respaldo
+        t3 = d.procesar("mmm")
+        assert "persianas" in t3.respaldo
+
+    def test_datos_nuevos_en_cierre_se_reconocen(self) -> None:
+        d = nuevo()
+        d.procesar("sí")
+        d.procesar("un piso")
+        d.procesar("no sé")
+        d.procesar("tampoco sé")
+        t = d.procesar("Me interesan las persianas")
+        assert t.respaldo == "Perfecto, lo apunto para el comercial."
+        assert "visita gratuita" in t.texto_final
+        t2 = d.procesar("y la seguridad")
+        assert t2.respaldo != t.respaldo and t2.texto_final != t.texto_final
+
+    def test_tras_pregunta_ia_no_repite_igual(self) -> None:
+        d = nuevo()
+        d.procesar("¿De qué se trata?")
+        t = d.procesar("¿Eres un robot?")
+        assert t.texto.endswith("¿Lo suyo es una vivienda o un local?") and "Muchas gracias" not in t.texto
+        t = d.procesar("vale, sí")
+        assert "casa o para un negocio" in t.texto
+
+
 class TestCierreControlado:
     def test_pregunta_tecnica_no_la_responde_la_ia(self) -> None:
         d = nuevo()

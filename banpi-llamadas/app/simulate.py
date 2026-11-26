@@ -4,8 +4,8 @@ Uso:
     python -m app.simulate                      # conversación escribiendo (texto)
     python -m app.simulate --modo microfono     # hablando con el micrófono (usa auriculares)
     python -m app.simulate --modo guion --guion data/guion_ejemplo.txt
-        # el "cliente" dice las frases del archivo con voz sintética y se usa el
-        # pipeline completo (VAD, Whisper, LLM, Piper); guarda el audio del agente
+        # el "cliente" dice las frases del archivo con otra voz sintética y se usa el
+        # pipeline completo (VAD, Whisper, LLM, Piper); guarda la conversación en WAV
 
 Opciones comunes:
     --llm plantillas   no usa Ollama (respuestas de respaldo); útil para probar sin modelo
@@ -95,7 +95,7 @@ async def modo_texto(s: Settings, nombre: str) -> None:
     print(f"Grabación permitida: {'sí' if d.grabacion_permitida else 'no'}")
 
 
-async def modo_voz(s: Settings, nombre: str, guion: Optional[Path], salida_wav: Path) -> None:
+async def modo_voz(s: Settings, nombre: str, guion: Optional[Path], salida_wav: Path, voz_cliente_txt: str = "") -> None:
     """Usa el pipeline completo con micrófono o con un guion sintetizado."""
     from app.audio.stt import WhisperSTT
     from app.audio.tts import PiperTTS
@@ -118,7 +118,9 @@ async def modo_voz(s: Settings, nombre: str, guion: Optional[Path], salida_wav: 
         sr = 8000  # como en una llamada real
         tts = PiperTTS(sr, s)
         await asyncio.gather(stt.calentar(), llm.calentar())
-        # La voz del "cliente" se genera con Piper un poco más lenta para diferenciarla.
+        # El "cliente" habla con otra voz para distinguirlo de Álex en la grabación.
+        voz_cliente, hablante = (voz_cliente_txt.split(":") + [""])[:2] if voz_cliente_txt else ("", "")
+        tts_cliente = PiperTTS(sr, s, voz=voz_cliente or None, hablante=int(hablante) if hablante else None)
         frases = [
             linea.strip()
             for linea in guion.read_text(encoding="utf-8").splitlines()
@@ -130,7 +132,7 @@ async def modo_voz(s: Settings, nombre: str, guion: Optional[Path], salida_wav: 
             if frase.startswith("!"):  # "!texto" = el cliente interrumpe al agente
                 frase, interrumpir = frase[1:].strip(), 1500
             guion_audio.append(
-                FraseCliente(await tts.sintetizar(frase), texto=frase, interrumpir_tras_ms=interrumpir)
+                FraseCliente(await tts_cliente.sintetizar(frase), texto=frase, interrumpir_tras_ms=interrumpir)
             )
         llamada = LlamadaGuionada(guion_audio, sample_rate=sr)
         print(f"Guion con {len(frases)} intervenciones del cliente.\n")
@@ -154,17 +156,19 @@ async def modo_voz(s: Settings, nombre: str, guion: Optional[Path], salida_wav: 
         print(f"Transcripción (Whisper): media {sum(stt) // len(stt)} ms por turno")
     print(f"Interrupciones: {sesion.metricas.interrupciones}")
     if guion is not None:
-        llamada.guardar_wav(salida_wav)  # type: ignore[attr-defined]
-        print(f"Audio del agente guardado en {salida_wav}")
+        llamada.guardar_wav(salida_wav, completa=True)  # type: ignore[attr-defined]
+        print(f"Conversación completa guardada en {salida_wav}")
 
 
 def main(argv: Optional[list[str]] = None) -> None:
     parser = argparse.ArgumentParser(description="Simulación del agente de llamadas de Banpi")
     parser.add_argument("--modo", choices=["texto", "microfono", "guion"], default="texto")
     parser.add_argument("--guion", type=Path, default=RAIZ_PROYECTO / "data" / "guion_ejemplo.txt")
-    parser.add_argument("--salida", type=Path, default=RAIZ_PROYECTO / "data" / "simulacion_agente.wav")
+    parser.add_argument("--salida", type=Path, default=RAIZ_PROYECTO / "data" / "simulacion_llamada.wav")
     parser.add_argument("--llm", choices=["ollama", "plantillas"], default=None)
     parser.add_argument("--nombre", default="")
+    parser.add_argument("--voz-cliente", default="es_ES-sharvard-medium:1",
+                        help="voz Piper del cliente en el modo guion, con hablante opcional (voz:hablante)")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
 
@@ -179,7 +183,7 @@ def main(argv: Optional[list[str]] = None) -> None:
             asyncio.run(modo_texto(s, args.nombre))
         else:
             guion = args.guion if args.modo == "guion" else None
-            asyncio.run(modo_voz(s, args.nombre, guion, args.salida))
+            asyncio.run(modo_voz(s, args.nombre, guion, args.salida, args.voz_cliente))
     except KeyboardInterrupt:
         print("\nSimulación terminada.")
         sys.exit(0)

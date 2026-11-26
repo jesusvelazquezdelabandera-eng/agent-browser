@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
+import numpy as np
+
 from app.audio.resample import silencio
 from app.telephony.base import BufferSalida, Llamada
 
@@ -56,6 +58,7 @@ class LlamadaGuionada(Llamada):
         self.colgar_al_final = colgar_al_final
         self.salida = BufferSalida()
         self.audio_agente = bytearray()  # todo lo que se reprodujo
+        self.audio_conversacion = bytearray()  # agente y cliente mezclados, como en la línea
         self.vaciados = 0
         self.grabando = False
         self.grabacion_borrada = False
@@ -73,8 +76,10 @@ class LlamadaGuionada(Llamada):
         while not self.colgada.is_set():
             await asyncio.sleep(dt)
             # Reproducción del agente al ritmo del reloj.
+            trama_agente = b"\x00" * self._bytes_trama
             if self.salida.pendiente:
-                self.audio_agente += self.salida.leer(self._bytes_trama)
+                trama_agente = self.salida.leer(self._bytes_trama)
+                self.audio_agente += trama_agente
                 ms_agente_seguidos += TRAMA_MS
                 agente_respondio = True
             else:
@@ -101,6 +106,8 @@ class LlamadaGuionada(Llamada):
                 trama = trama.ljust(self._bytes_trama, b"\x00")
             else:
                 trama = silencio(TRAMA_MS, self.sample_rate)
+            mezcla = np.frombuffer(trama, dtype=np.int16).astype(np.int32) + np.frombuffer(trama_agente, dtype=np.int16)
+            self.audio_conversacion += np.clip(mezcla, -32768, 32767).astype(np.int16).tobytes()
             yield trama
 
             if self.colgar_al_final and not self.guion and not audio_cliente and espera_ms > 15000:
@@ -128,13 +135,14 @@ class LlamadaGuionada(Llamada):
         self.grabando = False
         self.grabacion_borrada = borrar
 
-    def guardar_wav(self, ruta: Path) -> None:
-        """Guarda en WAV todo lo que dijo el agente."""
+    def guardar_wav(self, ruta: Path, completa: bool = False) -> None:
+        """Guarda en WAV lo que dijo el agente o, con `completa`, la conversación entera."""
+        audio = self.audio_conversacion if completa else self.audio_agente
         with wave.open(str(ruta), "wb") as w:
             w.setnchannels(1)
             w.setsampwidth(2)
             w.setframerate(self.sample_rate)
-            w.writeframes(bytes(self.audio_agente))
+            w.writeframes(bytes(audio))
 
 
 class LlamadaMicrofono(Llamada):  # pragma: no cover - necesita tarjeta de sonido

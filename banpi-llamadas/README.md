@@ -117,7 +117,7 @@ python -m app.simulate --nombre "María"
 python -m app.simulate --llm plantillas      # sin Ollama, con frases de respaldo
 ```
 
-**Por guion de voz**: el cliente dice las frases de `data/guion_ejemplo.txt` con voz sintética, y se usa el pipeline completo (VAD, Whisper, LLM y Piper) a 8 kHz, como en una llamada real. Muestra la latencia de cada turno y guarda lo que dice Álex en `data/simulacion_agente.wav`. Una línea que empiece por `!` interrumpe a Álex mientras habla.
+**Por guion de voz**: el cliente dice las frases de `data/guion_ejemplo.txt` con otra voz sintética (por defecto, la voz femenina de `es_ES-sharvard-medium`; se cambia con `--voz-cliente`), y se usa el pipeline completo (VAD, Whisper, LLM y Piper) a 8 kHz, como en una llamada real. Muestra la latencia de cada turno y guarda la conversación completa, con las dos voces, en `data/simulacion_llamada.wav`, para escucharla sin necesidad de línea telefónica. Una línea que empiece por `!` interrumpe a Álex mientras habla.
 
 ```bash
 python -m app.simulate --modo guion

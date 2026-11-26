@@ -321,6 +321,24 @@ def _tipo_cita(texto: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+# Preguntas de descubrimiento sin agradecimiento delante, para repetirlas tras otra respuesta.
+PREGUNTAS_DESCUBRIMIENTO = {
+    "inmueble": "¿Lo suyo es una vivienda o un local?",
+    "intereses": "¿Ha pensado en automatizar algo, como las persianas, las luces, la climatización o la alarma?",
+    "preocupacion": "¿Qué es lo que más le importa: ahorrar en la factura, la seguridad o la comodidad?",
+}
+ACUSES_RECIBO = (
+    "Perfecto, lo apunto para el comercial.",
+    "Entendido, se lo comento al comercial.",
+    "Muy bien, lo tengo en cuenta.",
+)
+PROPUESTAS_CIERRE = (
+    "¿Le parece que le agendemos una visita gratuita, o prefiere que le llame un comercial?",
+    "¿Le busco un hueco para la visita gratuita?",
+    "¿Quiere que un técnico se lo vea en casa, sin compromiso?",
+)
+
+
 class Dialogo:
     """Gestiona el estado de una llamada y decide qué decir en cada turno."""
 
@@ -341,6 +359,9 @@ class Dialogo:
         # Dónde dio el cliente su consentimiento (para responder "¿de dónde tenéis mi número?").
         self.origen_datos = origen_datos.strip()
         self._ultimo_paso = ""
+        self._repeticiones = 0
+        self._datos_nuevos = False
+        self._variantes = 0
         self._reloj = reloj or (lambda: datetime.now(self.zona))
         self.estado = Estado.SALUDO
         self.datos = DatosLlamada(grabacion_permitida=self.s.grabar_llamadas)
@@ -401,7 +422,10 @@ class Dialogo:
         self.turnos_cliente += 1
         self._turnos_estado += 1
         intencion = detectar_intencion(texto_cliente)
+        antes = (self.datos.inmueble, len(self.datos.intereses), len(self.datos.preocupaciones))
         extraer_datos(texto_cliente, self.datos)
+        # True si el cliente ha contado algo nuevo en este turno (para responder "lo apunto").
+        self._datos_nuevos = antes != (self.datos.inmueble, len(self.datos.intereses), len(self.datos.preocupaciones))
 
         turno = self._globales(intencion, texto_cliente)
         if turno is None:
@@ -499,11 +523,19 @@ class Dialogo:
         pregunta = self._pregunta_pendiente()
         return Turno(self.estado, texto=f"{prefijo} {pregunta}".strip(), acciones=acciones or [])
 
+    def _variar(self, opciones: tuple[str, ...]) -> str:
+        """Elige la siguiente variante para no repetir la misma frase en turnos seguidos."""
+        frase = opciones[self._variantes % len(opciones)]
+        self._variantes += 1
+        return frase
+
     def _pregunta_pendiente(self) -> str:
         if self.estado is Estado.CONFIRMAR_MOMENTO:
             return "¿Tiene un minuto?"
         if self.estado is Estado.DESCUBRIMIENTO:
-            return prompts.instruccion_descubrimiento(self._paso_descubrimiento(), "").respaldo
+            paso = self._paso_descubrimiento()
+            self._ultimo_paso = paso
+            return PREGUNTAS_DESCUBRIMIENTO[paso]
         if self.estado in (Estado.PROPUESTA, Estado.CIERRE):
             if self.datos.cita_tipo:
                 return "¿Qué día y a qué hora le viene bien?"
@@ -524,6 +556,7 @@ class Dialogo:
         self._ir(Estado.DESCUBRIMIENTO)
         if self.datos.inmueble:
             return self._turno_descubrimiento()
+        self._ultimo_paso = "inmueble"
         ins = prompts.instruccion_aclarar_momento()
         return Turno(Estado.DESCUBRIMIENTO, instruccion=ins.objetivo, respaldo=ins.respaldo)
 
@@ -588,7 +621,19 @@ class Dialogo:
         ):
             return self._turno_propuesta()
         if self._paso_descubrimiento() == self._ultimo_paso and intencion is not Intencion.PREGUNTA_IA:
-            # El cliente no ha sabido contestar ("no sé"): no se repite la pregunta.
+            # El cliente no ha contestado a la pregunta ("no sé" o no se le ha entendido):
+            # nunca se repite igual.
+            if self._ultimo_paso == "inmueble":
+                self._repeticiones += 1
+                if self._repeticiones == 1:
+                    return Turno(
+                        Estado.DESCUBRIMIENTO,
+                        texto="Perdone, no le he entendido bien. ¿Es para su casa o para un negocio?",
+                    )
+                self._repeticiones = 0
+                self._ultimo_paso = "intereses"
+                ins = prompts.instruccion_descubrimiento("intereses", self.datos.resumen())
+                return Turno(Estado.DESCUBRIMIENTO, instruccion=ins.objetivo, respaldo=ins.respaldo)
             if self._ultimo_paso == "intereses":
                 self._ultimo_paso = "preocupacion"
                 ins = prompts.instruccion_descubrimiento("preocupacion", self.datos.resumen())
@@ -633,9 +678,10 @@ class Dialogo:
         return Turno(
             Estado.CIERRE,
             instruccion=ins.objetivo,
-            respaldo=ins.respaldo,
+            # Si el cliente ha contado algo nuevo (p. ej. qué le interesa), el respaldo lo reconoce.
+            respaldo=self._variar(ACUSES_RECIBO) if self._datos_nuevos else ins.respaldo,
             max_frases=1,
-            texto_final="¿Le parece que le agendemos una visita gratuita, o prefiere que le llame un comercial?",
+            texto_final=self._variar(PROPUESTAS_CIERRE),
         )
 
     def _confirmar_cita(self, fecha: FechaHablada, texto: str) -> Turno:

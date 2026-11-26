@@ -42,19 +42,24 @@ class PiperTTS:
         sample_rate: int = 8000,
         settings: Optional[Settings] = None,
         max_memoria: int = 256,
+        voz: Optional[str] = None,
+        hablante: Optional[int] = None,
     ) -> None:
         self.s = settings or get_settings()
         self.sample_rate = sample_rate
+        # Voz y hablante (en voces con varios) distintos de la configuración, p. ej. para el cliente simulado.
+        self.voz = voz or self.s.piper_voice
+        self.hablante = hablante
         self._voz = None
         self._lock = threading.Lock()
         self._memoria: "OrderedDict[str, bytes]" = OrderedDict()
         self._max_memoria = max_memoria
-        self._dir_cache = self.s.tts_cache_dir / f"{self.s.piper_voice}-{sample_rate}"
+        self._dir_cache = self.s.tts_cache_dir / f"{self.voz}-{hablante or 0}-{sample_rate}"
 
     # --- carga -------------------------------------------------------------
 
     def ruta_modelo(self) -> Path:
-        return self.s.piper_dir / f"{self.s.piper_voice}.onnx"
+        return self.s.piper_dir / f"{self.voz}.onnx"
 
     def _cargar(self):  # type: ignore[no-untyped-def]
         if self._voz is None:
@@ -62,25 +67,25 @@ class PiperTTS:
 
             ruta = self.ruta_modelo()
             if not ruta.is_file():
-                log.info("Descargando la voz de Piper %s...", self.s.piper_voice)
+                log.info("Descargando la voz de Piper %s...", self.voz)
                 from piper.download_voices import download_voice
 
                 self.s.piper_dir.mkdir(parents=True, exist_ok=True)
-                download_voice(self.s.piper_voice, self.s.piper_dir)
+                download_voice(self.voz, self.s.piper_dir)
             self._voz = PiperVoice.load(ruta, use_cuda=self.s.piper_cuda)
         return self._voz
 
     # --- síntesis ----------------------------------------------------------
 
     def _clave(self, texto: str) -> str:
-        return hashlib.sha1(f"{self.s.piper_voice}|{self.sample_rate}|{self.s.piper_length_scale}|{texto}".encode()).hexdigest()
+        return hashlib.sha1(f"{self.voz}|{self.hablante}|{self.sample_rate}|{self.s.piper_length_scale}|{texto}".encode()).hexdigest()
 
     def _sintetizar_sync(self, texto: str) -> bytes:
         from piper import SynthesisConfig
 
         with self._lock:
             voz = self._cargar()
-            config = SynthesisConfig(length_scale=self.s.piper_length_scale)
+            config = SynthesisConfig(length_scale=self.s.piper_length_scale, speaker_id=self.hablante)
             trozos = list(voz.synthesize(texto, syn_config=config))
         if not trozos:
             return b""
